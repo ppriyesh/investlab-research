@@ -1,0 +1,8 @@
+.env*
+*.sqlite
+__pycache__/
+.venv/
+responses.json
+participants.csv
+choices.csv
+results.json

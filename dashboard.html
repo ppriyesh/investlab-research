@@ -268,7 +268,7 @@ $('testImport').onclick=async()=>{
 
       const result=await readResponse(response);
 
-      if(result.destination!=='investlab_test_responses'){
+      if(result.destination!=='investlab_responses'){
         throw Error('Unexpected destination. Import stopped for safety.');
       }
 

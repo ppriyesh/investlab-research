@@ -1,6 +1,6 @@
 
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -20,29 +20,32 @@ td,th{text-align:left;padding:8px;border-bottom:1px solid #dce5ec}
 .muted{color:#536778}
 pre{white-space:pre-wrap}
 blockquote{border-left:3px solid #087f75;margin:12px 0;padding:8px;white-space:pre-wrap}
+.status{overflow-wrap:anywhere}
 </style>
 </head>
+
 <body>
 <main>
 <h1>invest<span style="color:#087f75">lab.</span> Research Console</h1>
 <p>Private research analysis and synthetic testing console.</p>
 
 <section>
+<h2>Researcher access</h2>
 <input id="token" type="password" placeholder="Researcher access token">
 <button id="connect">Connect</button>
 <button id="export">Export raw JSON</button>
-<p id="status" role="status">Not connected</p>
+<p id="status" class="status" role="status">Not connected</p>
 </section>
 
 <section>
 <h2>Synthetic Test Data Import</h2>
 <p class="muted">
-For development and testing only. Synthetic records are not genuine participant responses.
-They must not be included in real research findings.
+Development and testing only. Synthetic records are not genuine participant responses
+and must never be represented as actual research findings.
 </p>
 <input type="file" id="testFile" accept=".json">
 <button id="testImport">Import synthetic records</button>
-<p id="importStatus" role="status"></p>
+<p id="importStatus" class="status" role="status"></p>
 </section>
 
 <div id="results"></div>
@@ -77,17 +80,21 @@ r.map(x=>'<td>'+escape(x)+'</td>').join('')+
 '</tr>').join('')+'</table></div>';
 
 async function call(path){
-let r=await fetch(path,{
+const response=await fetch(path,{
 headers:{Authorization:'Bearer '+token},
 cache:'no-store'
 });
-if(!r.ok)throw Error('Request failed ('+r.status+')');
-return r;
+const raw=await response.text();
+let result;
+try{result=JSON.parse(raw)}
+catch{throw Error(`HTTP ${response.status}: ${raw.slice(0,250)}`)}
+if(!response.ok)throw Error(result.detail||`HTTP ${response.status}`);
+return result;
 }
 
 async function refresh(){
 try{
-let d=await (await call('/api/results')).json();
+const d=await call('/api/results');
 $('status').textContent='Updated '+new Date().toLocaleTimeString();
 
 let h=`<section><h2>${d.n} completed respondents · ${d.tasks} decisions</h2>
@@ -95,11 +102,10 @@ let h=`<section><h2>${d.n} completed respondents · ${d.tasks} decisions</h2>
 <section><h2>Isolated attribute tests</h2>
 <p class="muted">Preference for recognised brand, larger AUM, longer history, higher rating/return, lower fee/risk, adaptive style.</p>`+
 table(['Attribute','N','Preference','95% CI','Exact p'],
-d.isolated.map(r=>[r.attribute,r.n,pct(r.rate),
+(d.isolated||[]).map(r=>[r.attribute,r.n,pct(r.rate),
 pct(r.low)+' – '+pct(r.high),num(r.p)]))+'</section>';
 
 let t=d.transparency;
-
 h+='<section><h2>Process communication experiment</h2>'+
 (t?table(['Control N','Treatment N','Control allocation %',
 'Treatment allocation %','Lift (pp)','95% CI','Welch p'],
@@ -109,22 +115,22 @@ num(t.difference),num(t.low)+' – '+num(t.high),num(t.p)]])
 
 h+='<section><h2>Choice regression</h2>'+
 table(['Attribute','Log odds','Odds ratio','95% log odds CI','Clustered p'],
-d.regression.map(r=>[r.attribute,num(r.coef),num(r.odds_ratio),
+(d.regression||[]).map(r=>[r.attribute,num(r.coef),num(r.odds_ratio),
 num(r.low)+' – '+num(r.high),num(r.p)]))+
-d.notes.map(x=>'<p>'+escape(x)+'</p>').join('')+'</section>';
+(d.notes||[]).map(x=>'<p>'+escape(x)+'</p>').join('')+'</section>';
 
 h+='<section><h2>Market stress decisions</h2><pre>'+
-escape(JSON.stringify(d.stress,null,2))+'</pre><p>Chi-square p: '+
+escape(JSON.stringify(d.stress||[],null,2))+'</pre><p>Chi-square p: '+
 num(d.stress_test?.p)+'</p></section>';
 
 h+='<section><h2>Stated priorities</h2>'+
-Object.entries(d.priority).map(([k,v])=>
+Object.entries(d.priority||{}).map(([k,v])=>
 '<p>'+escape(k)+' · '+v+'</p><div class="bar" style="width:'+
 (d.n?100*v/d.n:0)+'%"></div>').join('')+'</section>';
 
 h+='<section><h2>Qualitative responses</h2>'+
 '<p>Manually code these into themes; redact accidental personal details before sharing.</p>'+
-d.qualitative.map(r=>'<blockquote><small>'+
+(d.qualitative||[]).map(r=>'<blockquote><small>'+
 escape(r.id+' · '+r.prompt)+'</small><br>'+
 escape(r.text)+'</blockquote>').join('')+'</section>';
 
@@ -137,6 +143,10 @@ $('status').textContent=e.message;
 $('connect').onclick=()=>{
 token=$('token').value.trim();
 $('token').value='';
+if(!token){
+$('status').textContent='Enter your researcher access token.';
+return;
+}
 clearInterval(timer);
 refresh();
 timer=setInterval(refresh,30000);
@@ -144,9 +154,15 @@ timer=setInterval(refresh,30000);
 
 $('export').onclick=async()=>{
 try{
-let b=await(await call('/api/export')).blob();
-let a=document.createElement('a');
-a.href=URL.createObjectURL(b);
+const response=await fetch('/api/export',{
+headers:{Authorization:'Bearer '+token},
+cache:'no-store'
+});
+const raw=await response.text();
+if(!response.ok)throw Error(`HTTP ${response.status}: ${raw.slice(0,250)}`);
+const blob=new Blob([raw],{type:'application/json'});
+const a=document.createElement('a');
+a.href=URL.createObjectURL(blob);
 a.download='responses.json';
 a.click();
 setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -164,46 +180,43 @@ if(!token){
 status.textContent='Connect using your researcher access token first.';
 return;
 }
-
 if(!file){
-status.textContent='Please select your JSON file first.';
+status.textContent='Select your synthetic JSON file first.';
 return;
 }
 
 try{
 button.disabled=true;
-status.textContent='Reading file...';
+status.textContent='Reading JSON file...';
 
 const data=JSON.parse(await file.text());
 const records=Array.isArray(data)?data:data.records;
 
 if(!Array.isArray(records)||records.length===0){
-throw Error('JSON must contain an array of records.');
+throw Error('This file is an analysis summary, not raw respondent-level records. Select the raw synthetic records file.');
 }
-
+if(records.length>1500){
+throw Error('Maximum 1500 records per import.');
+}
 if(!records.every(r=>
 r&&r.synthetic===true&&
 typeof r.respondent_id==='string'&&
 r.respondent_id.startsWith('SYNTHETIC-')
 )){
-throw Error('Every record must have a SYNTHETIC- respondent_id and synthetic: true.');
-}
-
-if(records.length>1500){
-throw Error('Maximum 1500 records per import.');
+throw Error('Every record must have a SYNTHETIC- respondent ID and synthetic: true.');
 }
 
 const ids=records.map(r=>r.respondent_id);
 if(new Set(ids).size!==ids.length){
-throw Error('Duplicate respondent IDs found in file.');
+throw Error('Duplicate respondent IDs detected.');
 }
 
-if(!confirm(`Import ${records.length} synthetic test records into the isolated test table?`)){
+if(!confirm(`Import ${records.length} clearly labelled synthetic records into the isolated test database?`)){
 status.textContent='Import cancelled.';
 return;
 }
 
-status.textContent='Importing...';
+status.textContent='Sending records to test database...';
 
 const response=await fetch('/api/import-test',{
 method:'POST',
@@ -214,17 +227,22 @@ headers:{
 body:JSON.stringify({records})
 });
 
-const result=await response.json();
+const raw=await response.text();
+let result;
+try{result=JSON.parse(raw)}
+catch{
+throw Error(`Server returned HTTP ${response.status}: ${raw.slice(0,300)}`);
+}
 
 if(!response.ok){
-throw Error(result.detail||'Import failed.');
+throw Error(result.detail||result.message||`HTTP ${response.status}`);
 }
 
 status.textContent=
-`Success: ${result.submitted} records submitted to ${result.destination}.`;
+`Success: ${result.submitted} synthetic records submitted to ${result.destination}.`;
 
 }catch(e){
-status.textContent=e.message;
+status.textContent='Import error: '+e.message;
 }finally{
 button.disabled=false;
 }

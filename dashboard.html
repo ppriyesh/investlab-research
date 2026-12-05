@@ -257,7 +257,7 @@ $('testImport').onclick=async()=>{
       status.textContent=
         `Uploading batch ${Math.floor(i/batchSize)+1} · ${imported} of ${records.length} completed...`;
 
-      const response=await fetch('/api/import-test',{
+      const response=await fetch('/api/import-offline',{
         method:'POST',
         headers:{
           'Authorization':'Bearer '+token,

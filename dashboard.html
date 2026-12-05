@@ -22,11 +22,10 @@ pre{white-space:pre-wrap}
 blockquote{border-left:3px solid #087f75;margin:12px 0;padding:8px;white-space:pre-wrap}
 </style>
 </head>
-
 <body>
 <main>
 <h1>invest<span style="color:#087f75">lab.</span> Research Console</h1>
-<p>Private live analysis · Refreshes every 30 seconds after connection.</p>
+<p>Private research analysis and synthetic testing console.</p>
 
 <section>
 <input id="token" type="password" placeholder="Researcher access token">
@@ -38,8 +37,8 @@ blockquote{border-left:3px solid #087f75;margin:12px 0;padding:8px;white-space:p
 <section>
 <h2>Synthetic Test Data Import</h2>
 <p class="muted">
-Development and testing only. Synthetic records are not genuine participant responses
-and must not be included in real research findings.
+For development and testing only. Synthetic records are not genuine participant responses.
+They must not be included in real research findings.
 </p>
 <input type="file" id="testFile" accept=".json">
 <button id="testImport">Import synthetic records</button>
@@ -89,7 +88,6 @@ return r;
 async function refresh(){
 try{
 let d=await (await call('/api/results')).json();
-
 $('status').textContent='Updated '+new Date().toLocaleTimeString();
 
 let h=`<section><h2>${d.n} completed respondents · ${d.tasks} decisions</h2>
@@ -122,7 +120,7 @@ num(d.stress_test?.p)+'</p></section>';
 h+='<section><h2>Stated priorities</h2>'+
 Object.entries(d.priority).map(([k,v])=>
 '<p>'+escape(k)+' · '+v+'</p><div class="bar" style="width:'+
-100*v/d.n+'%"></div>').join('')+'</section>';
+(d.n?100*v/d.n:0)+'%"></div>').join('')+'</section>';
 
 h+='<section><h2>Qualitative responses</h2>'+
 '<p>Manually code these into themes; redact accidental personal details before sharing.</p>'+
@@ -131,14 +129,13 @@ escape(r.id+' · '+r.prompt)+'</small><br>'+
 escape(r.text)+'</blockquote>').join('')+'</section>';
 
 $('results').innerHTML=h;
-
 }catch(e){
 $('status').textContent=e.message;
 }
 }
 
 $('connect').onclick=()=>{
-token=$('token').value;
+token=$('token').value.trim();
 $('token').value='';
 clearInterval(timer);
 refresh();
@@ -158,14 +155,79 @@ $('status').textContent=e.message;
 }
 };
 
-/*
-The import button is intentionally not wired yet.
-We must match the request format and validation of your
-/api/import-test endpoint before enabling uploads.
-*/
-$('testImport').onclick=()=>{
-$('importStatus').textContent=
-'Importer not enabled yet. Verify the server endpoint before uploading.';
+$('testImport').onclick=async()=>{
+const file=$('testFile').files[0];
+const status=$('importStatus');
+const button=$('testImport');
+
+if(!token){
+status.textContent='Connect using your researcher access token first.';
+return;
+}
+
+if(!file){
+status.textContent='Please select your JSON file first.';
+return;
+}
+
+try{
+button.disabled=true;
+status.textContent='Reading file...';
+
+const data=JSON.parse(await file.text());
+const records=Array.isArray(data)?data:data.records;
+
+if(!Array.isArray(records)||records.length===0){
+throw Error('JSON must contain an array of records.');
+}
+
+if(!records.every(r=>
+r&&r.synthetic===true&&
+typeof r.respondent_id==='string'&&
+r.respondent_id.startsWith('SYNTHETIC-')
+)){
+throw Error('Every record must have a SYNTHETIC- respondent_id and synthetic: true.');
+}
+
+if(records.length>1500){
+throw Error('Maximum 1500 records per import.');
+}
+
+const ids=records.map(r=>r.respondent_id);
+if(new Set(ids).size!==ids.length){
+throw Error('Duplicate respondent IDs found in file.');
+}
+
+if(!confirm(`Import ${records.length} synthetic test records into the isolated test table?`)){
+status.textContent='Import cancelled.';
+return;
+}
+
+status.textContent='Importing...';
+
+const response=await fetch('/api/import-test',{
+method:'POST',
+headers:{
+'Authorization':'Bearer '+token,
+'Content-Type':'application/json'
+},
+body:JSON.stringify({records})
+});
+
+const result=await response.json();
+
+if(!response.ok){
+throw Error(result.detail||'Import failed.');
+}
+
+status.textContent=
+`Success: ${result.submitted} records submitted to ${result.destination}.`;
+
+}catch(e){
+status.textContent=e.message;
+}finally{
+button.disabled=false;
+}
 };
 </script>
 </body>

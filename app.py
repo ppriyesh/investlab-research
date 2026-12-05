@@ -261,3 +261,6 @@ async def import_offline(request: Request):
         "destination": "investlab_responses"
     }
 
+from research_analytics import install
+install(app, db, auth)
+

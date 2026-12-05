@@ -23,7 +23,6 @@ blockquote{border-left:3px solid #087f75;margin:12px 0;padding:8px;white-space:p
 .status{overflow-wrap:anywhere}
 </style>
 </head>
-
 <body>
 <main>
 <h1>invest<span style="color:#087f75">lab.</span> Research Console</h1>
@@ -41,7 +40,7 @@ blockquote{border-left:3px solid #087f75;margin:12px 0;padding:8px;white-space:p
 <h2>Synthetic Test Data Import</h2>
 <p class="muted">
 Development and testing only. Synthetic records are not genuine participant responses
-and must never be represented as actual research findings.
+and must not be represented as actual research findings.
 </p>
 <input type="file" id="testFile" accept=".json">
 <button id="testImport">Import synthetic records</button>
@@ -79,173 +78,213 @@ heads.map(x=>'<th>'+escape(x)+'</th>').join('')+
 r.map(x=>'<td>'+escape(x)+'</td>').join('')+
 '</tr>').join('')+'</table></div>';
 
+async function readResponse(response){
+  const raw=await response.text();
+  let result;
+  try{
+    result=JSON.parse(raw);
+  }catch{
+    throw Error(`HTTP ${response.status}: ${raw.slice(0,250)}`);
+  }
+  if(!response.ok){
+    throw Error(result.detail||result.message||`HTTP ${response.status}`);
+  }
+  return result;
+}
+
 async function call(path){
-const response=await fetch(path,{
-headers:{Authorization:'Bearer '+token},
-cache:'no-store'
-});
-const raw=await response.text();
-let result;
-try{result=JSON.parse(raw)}
-catch{throw Error(`HTTP ${response.status}: ${raw.slice(0,250)}`)}
-if(!response.ok)throw Error(result.detail||`HTTP ${response.status}`);
-return result;
+  const response=await fetch(path,{
+    headers:{Authorization:'Bearer '+token},
+    cache:'no-store'
+  });
+  return await readResponse(response);
 }
 
 async function refresh(){
-try{
-const d=await call('/api/results');
-$('status').textContent='Updated '+new Date().toLocaleTimeString();
+  try{
+    const d=await call('/api/results');
+    $('status').textContent='Updated '+new Date().toLocaleTimeString();
 
-let h=`<section><h2>${d.n} completed respondents · ${d.tasks} decisions</h2>
-<p>${d.neither??0} neither choices</p></section>
-<section><h2>Isolated attribute tests</h2>
-<p class="muted">Preference for recognised brand, larger AUM, longer history, higher rating/return, lower fee/risk, adaptive style.</p>`+
-table(['Attribute','N','Preference','95% CI','Exact p'],
-(d.isolated||[]).map(r=>[r.attribute,r.n,pct(r.rate),
-pct(r.low)+' – '+pct(r.high),num(r.p)]))+'</section>';
+    let h=`<section><h2>${d.n} completed respondents · ${d.tasks} decisions</h2>
+    <p>${d.neither??0} neither choices</p></section>
+    <section><h2>Isolated attribute tests</h2>
+    <p class="muted">Preference for recognised brand, larger AUM, longer history, higher rating/return, lower fee/risk, adaptive style.</p>`+
+    table(['Attribute','N','Preference','95% CI','Exact p'],
+    (d.isolated||[]).map(r=>[
+      r.attribute,r.n,pct(r.rate),
+      pct(r.low)+' – '+pct(r.high),num(r.p)
+    ]))+'</section>';
 
-let t=d.transparency;
-h+='<section><h2>Process communication experiment</h2>'+
-(t?table(['Control N','Treatment N','Control allocation %',
-'Treatment allocation %','Lift (pp)','95% CI','Welch p'],
-[[t.n_control,t.n_treatment,num(t.control),num(t.treatment),
-num(t.difference),num(t.low)+' – '+num(t.high),num(t.p)]])
-:'Waiting for sufficient responses in both groups.')+'</section>';
+    const t=d.transparency;
+    h+='<section><h2>Process communication experiment</h2>'+
+    (t?table([
+      'Control N','Treatment N','Control allocation %',
+      'Treatment allocation %','Lift (pp)','95% CI','Welch p'
+    ],[[
+      t.n_control,t.n_treatment,num(t.control),
+      num(t.treatment),num(t.difference),
+      num(t.low)+' – '+num(t.high),num(t.p)
+    ]]):'Waiting for sufficient responses in both groups.')+
+    '</section>';
 
-h+='<section><h2>Choice regression</h2>'+
-table(['Attribute','Log odds','Odds ratio','95% log odds CI','Clustered p'],
-(d.regression||[]).map(r=>[r.attribute,num(r.coef),num(r.odds_ratio),
-num(r.low)+' – '+num(r.high),num(r.p)]))+
-(d.notes||[]).map(x=>'<p>'+escape(x)+'</p>').join('')+'</section>';
+    h+='<section><h2>Choice regression</h2>'+
+    table([
+      'Attribute','Log odds','Odds ratio',
+      '95% log odds CI','Clustered p'
+    ],(d.regression||[]).map(r=>[
+      r.attribute,num(r.coef),num(r.odds_ratio),
+      num(r.low)+' – '+num(r.high),num(r.p)
+    ]))+
+    (d.notes||[]).map(x=>'<p>'+escape(x)+'</p>').join('')+
+    '</section>';
 
-h+='<section><h2>Market stress decisions</h2><pre>'+
-escape(JSON.stringify(d.stress||[],null,2))+'</pre><p>Chi-square p: '+
-num(d.stress_test?.p)+'</p></section>';
+    h+='<section><h2>Market stress decisions</h2><pre>'+
+    escape(JSON.stringify(d.stress||[],null,2))+
+    '</pre><p>Chi-square p: '+num(d.stress_test?.p)+'</p></section>';
 
-h+='<section><h2>Stated priorities</h2>'+
-Object.entries(d.priority||{}).map(([k,v])=>
-'<p>'+escape(k)+' · '+v+'</p><div class="bar" style="width:'+
-(d.n?100*v/d.n:0)+'%"></div>').join('')+'</section>';
+    h+='<section><h2>Stated priorities</h2>'+
+    Object.entries(d.priority||{}).map(([k,v])=>
+      '<p>'+escape(k)+' · '+v+'</p><div class="bar" style="width:'+
+      (d.n?100*v/d.n:0)+'%"></div>'
+    ).join('')+'</section>';
 
-h+='<section><h2>Qualitative responses</h2>'+
-'<p>Manually code these into themes; redact accidental personal details before sharing.</p>'+
-(d.qualitative||[]).map(r=>'<blockquote><small>'+
-escape(r.id+' · '+r.prompt)+'</small><br>'+
-escape(r.text)+'</blockquote>').join('')+'</section>';
+    h+='<section><h2>Qualitative responses</h2>'+
+    '<p>Manually code these into themes; redact accidental personal details before sharing.</p>'+
+    (d.qualitative||[]).map(r=>
+      '<blockquote><small>'+
+      escape(r.id+' · '+r.prompt)+'</small><br>'+
+      escape(r.text)+'</blockquote>'
+    ).join('')+'</section>';
 
-$('results').innerHTML=h;
-}catch(e){
-$('status').textContent=e.message;
-}
+    $('results').innerHTML=h;
+  }catch(e){
+    $('status').textContent=e.message;
+  }
 }
 
 $('connect').onclick=()=>{
-token=$('token').value.trim();
-$('token').value='';
-if(!token){
-$('status').textContent='Enter your researcher access token.';
-return;
-}
-clearInterval(timer);
-refresh();
-timer=setInterval(refresh,30000);
+  token=$('token').value.trim();
+  $('token').value='';
+  if(!token){
+    $('status').textContent='Enter your researcher access token.';
+    return;
+  }
+  clearInterval(timer);
+  refresh();
+  timer=setInterval(refresh,30000);
 };
 
 $('export').onclick=async()=>{
-try{
-const response=await fetch('/api/export',{
-headers:{Authorization:'Bearer '+token},
-cache:'no-store'
-});
-const raw=await response.text();
-if(!response.ok)throw Error(`HTTP ${response.status}: ${raw.slice(0,250)}`);
-const blob=new Blob([raw],{type:'application/json'});
-const a=document.createElement('a');
-a.href=URL.createObjectURL(blob);
-a.download='responses.json';
-a.click();
-setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-}catch(e){
-$('status').textContent=e.message;
-}
+  try{
+    const response=await fetch('/api/export',{
+      headers:{Authorization:'Bearer '+token},
+      cache:'no-store'
+    });
+    const raw=await response.text();
+    if(!response.ok){
+      throw Error(`HTTP ${response.status}: ${raw.slice(0,250)}`);
+    }
+    const blob=new Blob([raw],{type:'application/json'});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='responses.json';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch(e){
+    $('status').textContent=e.message;
+  }
 };
 
 $('testImport').onclick=async()=>{
-const file=$('testFile').files[0];
-const status=$('importStatus');
-const button=$('testImport');
+  const file=$('testFile').files[0];
+  const status=$('importStatus');
+  const button=$('testImport');
 
-if(!token){
-status.textContent='Connect using your researcher access token first.';
-return;
-}
-if(!file){
-status.textContent='Select your synthetic JSON file first.';
-return;
-}
+  if(!token){
+    status.textContent='Connect using your researcher access token first.';
+    return;
+  }
+  if(!file){
+    status.textContent='Select your synthetic JSON file first.';
+    return;
+  }
 
-try{
-button.disabled=true;
-status.textContent='Reading JSON file...';
+  try{
+    button.disabled=true;
+    status.textContent='Reading JSON file...';
 
-const data=JSON.parse(await file.text());
-const records=Array.isArray(data)?data:data.records;
+    const data=JSON.parse(await file.text());
+    const records=Array.isArray(data)?data:data.records;
 
-if(!Array.isArray(records)||records.length===0){
-throw Error('This file is an analysis summary, not raw respondent-level records. Select the raw synthetic records file.');
-}
-if(records.length>1500){
-throw Error('Maximum 1500 records per import.');
-}
-if(!records.every(r=>
-r&&r.synthetic===true&&
-typeof r.respondent_id==='string'&&
-r.respondent_id.startsWith('SYNTHETIC-')
-)){
-throw Error('Every record must have a SYNTHETIC- respondent ID and synthetic: true.');
-}
+    if(!Array.isArray(records)||records.length===0){
+      throw Error(
+        'This file is an analysis summary, not raw respondent-level records. Select the raw synthetic records file.'
+      );
+    }
 
-const ids=records.map(r=>r.respondent_id);
-if(new Set(ids).size!==ids.length){
-throw Error('Duplicate respondent IDs detected.');
-}
+    if(records.length>1500){
+      throw Error('Maximum 1500 records per import.');
+    }
 
-if(!confirm(`Import ${records.length} clearly labelled synthetic records into the isolated test database?`)){
-status.textContent='Import cancelled.';
-return;
-}
+    if(!records.every(r=>
+      r&&r.synthetic===true&&
+      typeof r.respondent_id==='string'&&
+      r.respondent_id.startsWith('SYNTHETIC-')
+    )){
+      throw Error(
+        'Every record must have a SYNTHETIC- respondent ID and synthetic: true.'
+      );
+    }
 
-status.textContent='Sending records to test database...';
+    const ids=records.map(r=>r.respondent_id);
+    if(new Set(ids).size!==ids.length){
+      throw Error('Duplicate respondent IDs detected.');
+    }
 
-const response=await fetch('/api/import-test',{
-method:'POST',
-headers:{
-'Authorization':'Bearer '+token,
-'Content-Type':'application/json'
-},
-body:JSON.stringify({records})
-});
+    if(!confirm(
+      `Import ${records.length} clearly labelled synthetic records into the isolated test database in batches of 10?`
+    )){
+      status.textContent='Import cancelled.';
+      return;
+    }
 
-const raw=await response.text();
-let result;
-try{result=JSON.parse(raw)}
-catch{
-throw Error(`Server returned HTTP ${response.status}: ${raw.slice(0,300)}`);
-}
+    const batchSize=10;
+    let imported=0;
 
-if(!response.ok){
-throw Error(result.detail||result.message||`HTTP ${response.status}`);
-}
+    for(let i=0;i<records.length;i+=batchSize){
+      const batch=records.slice(i,i+batchSize);
 
-status.textContent=
-`Success: ${result.submitted} synthetic records submitted to ${result.destination}.`;
+      status.textContent=
+        `Uploading batch ${Math.floor(i/batchSize)+1} · ${imported} of ${records.length} completed...`;
 
-}catch(e){
-status.textContent='Import error: '+e.message;
-}finally{
-button.disabled=false;
-}
+      const response=await fetch('/api/import-test',{
+        method:'POST',
+        headers:{
+          'Authorization':'Bearer '+token,
+          'Content-Type':'application/json'
+        },
+        body:JSON.stringify({records:batch})
+      });
+
+      const result=await readResponse(response);
+
+      if(result.destination!=='investlab_test_responses'){
+        throw Error('Unexpected destination. Import stopped for safety.');
+      }
+
+      imported+=batch.length;
+      status.textContent=`Submitted ${imported} of ${records.length} synthetic records...`;
+    }
+
+    status.textContent=
+      `Completed: ${imported} synthetic records submitted to the test importer.`;
+
+  }catch(e){
+    status.textContent='Import error: '+e.message+
+      ' If some batches already succeeded, check the test-table count before retrying.';
+  }finally{
+    button.disabled=false;
+  }
 };
 </script>
 </body>

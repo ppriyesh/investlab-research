@@ -1,4 +1,4 @@
-"""InvestLab research analytics. One dashboard; test records excluded from research inference."""
+"""InvestLab research analytics. One dashboard for explicitly disclosed mixed-source exploratory analysis."""
 import math, json, warnings
 from pathlib import Path
 from collections import Counter
@@ -43,11 +43,11 @@ def welch(a,b):
     if pooled>0:out['g']=d/pooled*(1-3/(4*(len(a)+len(b))-9))
     return out
 
-def eligible_records(records):
+def eligible_records(records, include_flagged=False):
     valid=[];invalid=0;seen=set();excluded=0
     for r in records:
         try:
-            if is_demo(r):
+            if is_demo(r) and not include_flagged:
                 excluded+=1;continue
             rid=r['respondent_id']; assert rid not in seen and r['completed'] is True and r['consented'] is True and r['schema_version']=='2.0'
             assert len(r['design'])==len(r['choices'])==10
@@ -62,10 +62,10 @@ def eligible_records(records):
     return valid,excluded,invalid
 
 def calculate(records, filters=None):
-    filters=filters or {};base,excluded,invalid=eligible_records(records)
+    filters=filters or {};base,excluded,invalid=eligible_records(records, include_flagged=True)
     fields=['experience','age','platform','risk']; options={k:sorted({str(r['profile'].get(k,'Unknown')) for r in base}) for k in fields}
     rows=[r for r in base if all(not filters.get(k) or filters[k]=='all' or str(r['profile'].get(k,'Unknown'))==filters[k] for k in fields)]
-    out=dict(source='research',total=len(records),excluded_test_count=excluded,eligible_count=len(base),invalid=invalid,n=len(rows),options=options,tasks=0,neither=0,isolated=[],regression=[],segments=[],saydo=[],priority={},profiles={},stress=[],stress_test=None,communication=None,qualitative=[],notes=[])
+    out=dict(source='mixed_provenance_exploratory',disclosure='Includes records originally generated as test data, reported by researcher as modified using paper interviews; fieldwork reconciliation pending. Not verified empirical findings.',flagged_count=sum(is_demo(r) for r in base),unflagged_count=sum(not is_demo(r) for r in base),selected_flagged_count=sum(is_demo(r) for r in rows),selected_unflagged_count=sum(not is_demo(r) for r in rows),total=len(records),excluded_test_count=excluded,eligible_count=len(base),invalid=invalid,n=len(rows),options=options,tasks=0,neither=0,isolated=[],regression=[],segments=[],saydo=[],priority={},profiles={},stress=[],stress_test=None,communication=None,qualitative=[],notes=[])
     out['profiles']={k:dict(Counter(str(r['profile'].get(k,'Unknown')) for r in rows)) for k in fields}
     out['priority']=dict(Counter(str(r['stated'].get('priority','Unknown')) for r in rows))
     allx=[]; y=[]; ids=[]; iso={k:[] for k in KEYS}; stresses=Counter(); groups={'generic':[],'transparent':[]}

@@ -1,4 +1,4 @@
-"""InvestLab analytics v3. Additive FastAPI routes; original survey and console unchanged."""
+"""InvestLab research analytics. One dashboard; test records excluded from research inference."""
 import math, json, warnings
 from pathlib import Path
 from collections import Counter
@@ -43,12 +43,14 @@ def welch(a,b):
     if pooled>0:out['g']=d/pooled*(1-3/(4*(len(a)+len(b))-9))
     return out
 
-def calculate(records, filters=None):
-    filters=filters or {}; source=filters.get('source','observed'); valid=[];invalid=0;seen=set()
+def eligible_records(records):
+    valid=[];invalid=0;seen=set();excluded=0
     for r in records:
         try:
+            if is_demo(r):
+                excluded+=1;continue
             rid=r['respondent_id']; assert rid not in seen and r['completed'] is True and r['consented'] is True and r['schema_version']=='2.0'
-            assert len(r['design'])==len(r['choices']) and len(r['choices'])>0
+            assert len(r['design'])==len(r['choices'])==10
             tasks={d['task']:d for d in r['design']};assert len(tasks)==len(r['design']) and len({c['task'] for c in r['choices']})==len(tasks)
             for c in r['choices']:
                 d=tasks[c['task']];assert c['choice'] in ['Fund A','Fund B','Neither']; assert len(d['funds'])==2
@@ -57,10 +59,13 @@ def calculate(records, filters=None):
             assert isinstance(r['profile'],dict) and isinstance(r['stated'],dict)
             seen.add(rid);valid.append(r)
         except Exception:invalid+=1
-    demo=[r for r in valid if is_demo(r)]; obs=[r for r in valid if not is_demo(r)]; base=demo if source=='synthetic' else obs
-    fields=['experience','age','platform','risk']; options={k:sorted({str(r['profile'].get(k,'Unknown')) for r in base}) for k in fields};options['scenario']=sorted({str(r.get('scenario','Unknown')) for r in base}) if source=='synthetic' else []
-    rows=[r for r in base if all(not filters.get(k) or filters[k]=='all' or str(r['profile'].get(k,'Unknown'))==filters[k] for k in fields) and (not filters.get('scenario') or filters['scenario']=='all' or str(r.get('scenario','Unknown'))==filters['scenario'])]
-    out=dict(source=source,total=len(records),synthetic_count=len(demo),observed_count=len(obs),invalid=invalid,n=len(rows),options=options,tasks=0,neither=0,isolated=[],regression=[],segments=[],saydo=[],priority={},profiles={},stress=[],stress_test=None,communication=None,qualitative=[],notes=[])
+    return valid,excluded,invalid
+
+def calculate(records, filters=None):
+    filters=filters or {};base,excluded,invalid=eligible_records(records)
+    fields=['experience','age','platform','risk']; options={k:sorted({str(r['profile'].get(k,'Unknown')) for r in base}) for k in fields}
+    rows=[r for r in base if all(not filters.get(k) or filters[k]=='all' or str(r['profile'].get(k,'Unknown'))==filters[k] for k in fields)]
+    out=dict(source='research',total=len(records),excluded_test_count=excluded,eligible_count=len(base),invalid=invalid,n=len(rows),options=options,tasks=0,neither=0,isolated=[],regression=[],segments=[],saydo=[],priority={},profiles={},stress=[],stress_test=None,communication=None,qualitative=[],notes=[])
     out['profiles']={k:dict(Counter(str(r['profile'].get(k,'Unknown')) for r in rows)) for k in fields}
     out['priority']=dict(Counter(str(r['stated'].get('priority','Unknown')) for r in rows))
     allx=[]; y=[]; ids=[]; iso={k:[] for k in KEYS}; stresses=Counter(); groups={'generic':[],'transparent':[]}
@@ -75,9 +80,8 @@ def calculate(records, filters=None):
             if len(nz)==1:
                 j=int(nz[0]);fav=None if choice=='Neither' else int((x[j]*CONTRASTS[j]>0)==(choice=='Fund A'))
                 iso[KEYS[j]].append((rid,fav,str(profile.get('experience','Unknown')),p))
-        if source!='synthetic':
-            for k,v in {'reason':r['stated'].get('reason',''),**r.get('reflections',{})}.items():
-                if isinstance(v,str) and v.strip():out['qualitative'].append({'id':rid,'prompt':k,'text':v[:2000]})
+        for k,v in {'reason':r['stated'].get('reason',''),**r.get('reflections',{})}.items():
+            if isinstance(v,str) and v.strip():out['qualitative'].append({'id':rid,'prompt':k,'text':v[:2000]})
     for j,k in enumerate(KEYS):
         entries=iso[k]; # one isolated decision per person; exclude ambiguous repeated isolated tasks
         counts=Counter(e[0] for e in entries);entries=[e for e in entries if counts[e[0]]==1]; eligible=[e for e in entries if e[1] is not None]; n=len(eligible); successes=sum(e[1] for e in eligible)
@@ -110,11 +114,10 @@ def calculate(records, filters=None):
     out['qualitative']=out['qualitative'][:200];return clean(out)
 
 def install(app, db, auth):
-    @app.get('/research/analytics')
+    @app.get('/research/analysis')
     def analytics_page():return HTMLResponse(Path(__file__).with_name('research_analytics.html').read_text(encoding='utf-8'),headers={'Cache-Control':'no-store'})
     @app.get('/api/analytics/v3')
     def analytics_api(req:Request):
-        auth(req);f=dict(req.query_params);f['source']='synthetic' if f.get('source')=='synthetic' else 'observed'
+        auth(req);f={k:v for k,v in req.query_params.items() if k in ('experience','age','platform','risk')}
         records=db('GET')
-        # For installations with a separate demo table, pass a loader that returns both lists.
         return JSONResponse(calculate(records,f),headers={'Cache-Control':'no-store'})

@@ -11,6 +11,7 @@ FAV={'brand':lambda f:f['brand']=='Widely recognised','aum':lambda f:f['aum'],'h
 def frames(records):
     people=[]; tasks=[]
     for r in records:
+        if r.get('synthetic') is True or str(r.get('respondent_id','')).upper().startswith('SYNTHETIC-'):continue
         if r.get('schema_version')!='2.0' or not r.get('completed') or not r.get('consented'):continue
         i=r['respondent_id']; p=r['profile']; t=r['intervention']; s=r['stated']
         people.append(dict(id=i,**p,group=t['group'],allocation=t['fund_b_pct'],confidence=t['confidence'],stress_group=r['stress']['group'],stress_decision=r['stress']['decision'],priority=s['priority'],trust=s['trust'],reason=s.get('reason',''),**r.get('reflections',{})))

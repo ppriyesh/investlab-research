@@ -158,3 +158,106 @@ async def import_test(request: Request):
         "destination": "investlab_test_responses",
         "synthetic": True
     }
+    
+@app.post("/api/import-offline")
+async def import_offline(request: Request):
+    # Researcher authentication
+    auth(request)
+
+    # Limit each request to 25 records
+    raw = await request.body()
+    if len(raw) > 700000:
+        raise HTTPException(413, "Batch too large")
+
+    try:
+        body = json.loads(raw)
+    except Exception:
+        raise HTTPException(400, "Invalid JSON")
+
+    records = body.get("records") if isinstance(body, dict) else None
+
+    if not isinstance(records, list) or not records:
+        raise HTTPException(400, "Provide a non-empty records array")
+
+    if len(records) > 25:
+        raise HTTPException(400, "Maximum 25 records per batch")
+
+    # Validate all records before inserting
+    try:
+        from analysis import frames
+
+        ids = []
+
+        for p in records:
+            assert isinstance(p, dict)
+            assert p["schema_version"] == "2.0"
+            assert p["completed"] is True
+            assert p["consented"] is True
+            assert re.fullmatch(
+                r"[a-zA-Z0-9-]{12,80}", p["respondent_id"]
+            )
+            assert len(p["design"]) == 10
+            assert len(p["choices"]) == 10
+            assert p["intervention"]["group"] in (
+                "generic", "transparent"
+            )
+            assert 0 <= p["intervention"]["fund_b_pct"] <= 100
+            assert all(
+                c["choice"] in ("Fund A", "Fund B", "Neither")
+                for c in p["choices"]
+            )
+
+            # Run the existing analysis validation
+            frames([p])
+            ids.append(p["respondent_id"])
+
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate respondent IDs")
+
+    except Exception as e:
+        raise HTTPException(
+            400, "Invalid offline response data: " + str(e)
+        )
+
+    # Always write genuine offline submissions to production table
+    url = (
+        os.environ["SUPABASE_URL"].rstrip("/")
+        + "/rest/v1/investlab_responses"
+    )
+    key = os.environ["SUPABASE_SECRET_KEY"]
+
+    headers = {
+        "apikey": key,
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        "Prefer": "resolution=ignore-duplicates,return=minimal"
+    }
+
+    rows = [
+        {
+            "respondent_id": p["respondent_id"],
+            "payload": p
+        }
+        for p in records
+    ]
+
+    try:
+        response = requests.post(
+            url,
+            headers=headers,
+            json=rows,
+            params={"on_conflict": "respondent_id"},
+            timeout=60
+        )
+        response.raise_for_status()
+    except requests.RequestException as e:
+        raise HTTPException(
+            502, "Production database import failed: " + str(e)
+        )
+
+    return {
+        "success": True,
+        "submitted": len(records),
+        "destination": "investlab_responses"
+    }
+
